@@ -1422,6 +1422,9 @@ LLM_PORTS = {
     7860: "Gradio UI (text-generation-webui / RAG chatbot)",
 }
 
+# Ports that reject keyless requests and log a traceback for each one (LiteLLM).
+_AUTH_REQUIRED_PORTS = {4000}
+
 _LLM_NAME_HINTS = (
     "ollama",
     "llama",
@@ -1468,6 +1471,9 @@ def _probe_llm_port(port: int) -> dict:
     compatible /v1/models endpoint used by llama.cpp, vLLM, LocalAI,
     LM Studio, text-generation-webui, TGI, LiteLLM, GPT4All, and others.
     """
+    if port in _AUTH_REQUIRED_PORTS:
+        return {"serving": False, "api": None, "models": []}
+
     base = f"http://127.0.0.1:{port}"
 
     data = _http_get_json(f"{base}/api/tags")

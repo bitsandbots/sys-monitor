@@ -102,3 +102,13 @@ def test_probe_llm_port_prefers_ollama_when_both_present(monkeypatch):
     result = sys_monitor._probe_llm_port(11434)
     assert result["api"] == "ollama"
     assert result["models"] == ["llama3:8b"]
+
+
+def test_probe_llm_port_skips_auth_required_port(monkeypatch):
+    """A keyless probe of LiteLLM only produces 401 tracebacks in its log."""
+
+    def fail(*args, **kwargs):
+        raise AssertionError("must not send a request")
+
+    monkeypatch.setattr(sys_monitor.urllib.request, "urlopen", fail)
+    assert sys_monitor._probe_llm_port(4000)["serving"] is False
