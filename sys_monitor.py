@@ -83,6 +83,8 @@ CONFIG = {
     "alert_disk_percent": float(os.getenv("SYSMONITOR_ALERT_DISK_PERCENT", "90")),
     "alert_gpu_temp_c": float(os.getenv("SYSMONITOR_ALERT_GPU_TEMP", "83")),
     "alert_vram_percent": float(os.getenv("SYSMONITOR_ALERT_VRAM_PERCENT", "95")),
+    # GB written per disk in 24h (needs metrics history); 0 disables.
+    "alert_disk_write_gb_day": float(os.getenv("SYSMONITOR_ALERT_DISK_WRITE_GB_DAY", "100")),
     # Metrics history (SQLite). Enabled when a DB path is set explicitly or
     # systemd provides STATE_DIRECTORY (StateDirectory=sys-monitor).
     "history_db": os.getenv("SYSMONITOR_HISTORY_DB")
@@ -956,6 +958,151 @@ def get_disk_io() -> dict:
         _disk_prev.clear()
         _disk_prev.update(current)
     return {"disks": out}
+
+
+# Each consumer keeps its own sample, so polling by one cannot shorten another's window.
+_writers_api_prev: dict = {}
+_writers_alert_prev: dict = {}
+_writers_lock = threading.Lock()
+
+
+def get_top_writers(prev: dict, limit: int = 10) -> list:
+    """Processes that wrote the most to disk since the last call with ``prev``.
+
+    Args:
+        prev: Caller-owned sample state, updated in place. Empty on first use.
+        limit: Maximum number of processes returned.
+
+    Returns:
+        [{"pid", "name", "write_bps"}] sorted by rate, idle processes omitted.
+        Processes whose /proc/<pid>/io is unreadable (non-root) are skipped.
+    """
+    with _writers_lock:
+        now = time.time()
+        current: dict = {}
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            io = _read_file(f"/proc/{entry}/io")
+            found = re.search(r"^write_bytes: (\d+)", io, re.MULTILINE)
+            # Field 22 (start time) tells a reused PID from the original.
+            stat = _read_file(f"/proc/{entry}/stat").rpartition(")")[2].split()
+            if found and len(stat) > 19:
+                current[(int(entry), stat[19])] = int(found.group(1))
+        before = prev.get("bytes", {})
+        elapsed = now - prev.get("time", now)
+        prev.update(bytes=current, time=now)
+    if elapsed <= 0:
+        return []
+    deltas = sorted(
+        ((v - before[k], k[0]) for k, v in current.items() if k in before and v > before[k]),
+        reverse=True,
+    )
+    return [
+        {"pid": pid, "name": _read_file(f"/proc/{pid}/comm", "?"), "write_bps": round(d / elapsed)}
+        for d, pid in deltas[:limit]
+    ]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Disk Health — smartctl (NVMe/SATA) and sysfs (eMMC)
+# ═══════════════════════════════════════════════════════════════════════════
+_HEALTH_TTL = 3600  # wear moves slowly; avoid querying drives on every poll
+_health_lock = threading.Lock()
+_health_cache: dict = {"time": 0.0, "disks": {}}
+
+
+def _emmc_health(name: str) -> dict:
+    """Wear data an eMMC publishes in sysfs. SD cards publish none."""
+    base = f"/sys/block/{name}/device"
+    try:
+        life = max(int(x, 16) for x in _read_file(f"{base}/life_time").split())
+        pre_eol = int(_read_file(f"{base}/pre_eol_info"), 16)
+    except ValueError:
+        return {"available": False, "reason": "no wear data (SD cards report none)"}
+    # life_time is in 10% steps (1 = 0-10% used); 0 means not reported.
+    return {
+        "available": bool(life or pre_eol),
+        "percent_used": min(life * 10, 100) if life else None,
+        "pre_eol": pre_eol or None,
+    }
+
+
+def _smart_health(name: str) -> dict:
+    """Health fields from ``smartctl --json``; None where the drive has none."""
+    # name is a kernel device name from /proc/diskstats, never request data.
+    # The exit status is a bitmask, so JSON is parsed whatever it was.
+    out = _run(f"smartctl --json -n standby -a /dev/{name}", timeout=10)
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return {"available": False, "reason": "smartctl not installed or gave no output"}
+    passed = data.get("smart_status", {}).get("passed")
+    nvme = data.get("nvme_smart_health_information_log", {})
+    used = data.get("endurance_used", {}).get("current_percent")
+    if passed is None and not nvme and used is None:
+        messages = data.get("smartctl", {}).get("messages") or [{}]
+        return {"available": False, "reason": messages[0].get("string", "no SMART data")}
+    spare = data.get("spare_available", {})
+    hours = data.get("power_on_time", {}).get("hours")
+    units = nvme.get("data_units_written")
+    written = None if units is None else units * 512_000  # NVMe data unit
+    return {
+        "available": True,
+        "model": data.get("model_name"),
+        "passed": passed,
+        "critical_warning": nvme.get("critical_warning"),
+        "percent_used": used,
+        "available_spare": spare.get("current_percent"),
+        "spare_threshold": spare.get("threshold_percent"),
+        "media_errors": nvme.get("media_errors"),
+        "power_on_hours": hours,
+        "written_tb": None if written is None else round(written / 1e12, 2),
+        "gb_per_power_on_day": (
+            round(written / 1e9 / hours * 24) if written is not None and hours else None
+        ),
+    }
+
+
+def get_disk_health() -> dict:
+    """Health of every whole disk, cached for _HEALTH_TTL seconds.
+
+    Returns:
+        {"disks": {name: {"available": bool, ...}}}. Unavailable disks carry a
+        "reason". "problems" lists what the alert rules would flag.
+    """
+    with _health_lock:
+        if time.time() - _health_cache["time"] >= _HEALTH_TTL:
+            _health_cache["disks"] = {
+                name: _emmc_health(name) if name.startswith("mmcblk") else _smart_health(name)
+                for name in _parse_diskstats(_read_file("/proc/diskstats"))
+            }
+            for health in _health_cache["disks"].values():
+                failing, wearing = _disk_health_problems(health)
+                health["problems"] = failing + wearing
+            _health_cache["time"] = time.time()
+        return {"disks": _health_cache["disks"]}
+
+
+def _disk_health_problems(h: dict) -> tuple:
+    """Split one disk's health record into (failing, wearing) descriptions."""
+    failing, wearing = [], []
+    spare, floor = h.get("available_spare"), h.get("spare_threshold")
+    if h.get("passed") is False:
+        failing.append("SMART self-assessment failed")
+    if h.get("critical_warning"):
+        failing.append(f"NVMe critical warning 0x{h['critical_warning']:02x}")
+    if spare is not None and floor is not None and spare < floor:
+        failing.append(f"spare capacity {spare}% is below {floor}%")
+    if h.get("pre_eol") == 3:
+        failing.append("eMMC reserved blocks nearly exhausted")
+    if (h.get("percent_used") or 0) >= 80:
+        wearing.append(f"{h['percent_used']}% of rated endurance used")
+    if h.get("media_errors"):
+        wearing.append(f"{h['media_errors']} media error(s)")
+    if h.get("pre_eol") == 2:
+        wearing.append("eMMC has used 80% of its reserved blocks")
+    return failing, wearing
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -2026,6 +2173,45 @@ def _collect_alert_conditions() -> dict:
                 f"Disk {d['mount']} at {d['percent']}% ({d['avail_mb']} MB free)",
             )
 
+    for name, health in get_disk_health()["disks"].items():
+        rules = (f"disk_failing:{name}", f"disk_wear:{name}")
+        if not health["available"]:
+            # A failed or standby read must not report a firing rule as recovered.
+            with _alert_lock:
+                for rule in rules:
+                    if rule in _alert_active:
+                        info = _alert_active[rule]
+                        bad[rule] = (info["severity"], info["message"])
+            continue
+        for rule, severity, problems in zip(
+            rules, ("critical", "warning"), _disk_health_problems(health)
+        ):
+            if problems:
+                bad[rule] = (severity, f"Disk {name}: {'; '.join(problems)}")
+
+    limit_gb = CONFIG["alert_disk_write_gb_day"]
+    if limit_gb > 0 and _history_enabled():
+        # Sampled every tick so a rate is ready when the rule first fires.
+        writers = ", ".join(
+            f"{w['name']} (pid {w['pid']}) {w['write_bps'] / 1e6:.1f} MB/s"
+            for w in get_top_writers(_writers_alert_prev, 3)
+        )
+        try:
+            for name, written in get_disk_written_24h().items():
+                if written >= limit_gb * 1e9:
+                    bad[f"disk_writes:{name}"] = (
+                        "warning",
+                        f"Disk {name} wrote {written / 1e9:.0f} GB in the last 24h"
+                        + (f". Top writers now (all disks): {writers}" if writers else ""),
+                    )
+        except sqlite3.Error as exc:
+            log_event(f"Disk write check failed: {exc}", "warning")
+            # Omitting a firing rule would report it as recovered.
+            with _alert_lock:
+                for rule, info in _alert_active.items():
+                    if rule.startswith("disk_writes:"):
+                        bad[rule] = (info["severity"], info["message"])
+
     gpu = get_gpu()
     for g in gpu["gpus"]:
         if g["temp_c"] is not None and g["temp_c"] >= CONFIG["alert_gpu_temp_c"]:
@@ -2219,6 +2405,9 @@ def _collect_history_sample() -> dict:
         m[f"disk_busy_percent:{name}"] = d["busy_percent"]
         m[f"disk_read_bps:{name}"] = float(d["read_bps"])
         m[f"disk_write_bps:{name}"] = float(d["write_bps"])
+    # Cumulative, because the *_bps rates only cover the time since any caller's last poll.
+    for name, c in _parse_diskstats(_read_file("/proc/diskstats")).items():
+        m[f"disk_written_bytes:{name}"] = float(c["write_sectors"] * _SECTOR_BYTES)
     for g in get_gpu()["gpus"]:
         i = g["index"]
         for key, val in (
@@ -2275,6 +2464,35 @@ def get_history(metric: str, range_key: str = "1h", now: float | None = None) ->
             (bucket, bucket, metric, end - span),
         ).fetchall()
     return {"metric": metric, "range": range_key, "points": [[b, round(v, 2)] for b, v in rows]}
+
+
+def get_disk_written_24h(now: float | None = None) -> dict:
+    """Bytes written per disk over the last 24 hours of recorded history.
+
+    Args:
+        now: Override the current time (tests).
+
+    Returns:
+        Mapping of disk name to bytes. A counter that went backwards (reboot
+        or replug) restarted from zero, so its new value is counted.
+    """
+    since = int(now if now is not None else time.time()) - 86400
+    with _history_lock, _history_conn() as conn:
+        # ";" sorts right after ":", so this is an indexed prefix match.
+        rows = conn.execute(
+            "SELECT metric, value FROM samples "
+            "WHERE metric >= ? AND metric < ? AND ts >= ? ORDER BY metric, ts",
+            ("disk_written_bytes:", "disk_written_bytes;", since),
+        ).fetchall()
+    written: dict = {}
+    prev: dict = {}
+    for metric, value in rows:
+        name = metric.split(":", 1)[1]
+        if name in prev:
+            delta = value - prev[name] if value >= prev[name] else value
+            written[name] = written.get(name, 0) + delta
+        prev[name] = value
+    return written
 
 
 def get_history_metrics() -> list:
@@ -2859,6 +3077,18 @@ def api_history():
 @require_auth
 def api_diskio():
     return jsonify(get_disk_io())
+
+
+@app.route("/api/disk-health")
+@require_auth
+def api_disk_health():
+    return jsonify(get_disk_health())
+
+
+@app.route("/api/disk-writers")
+@require_auth
+def api_disk_writers():
+    return jsonify(get_top_writers(_writers_api_prev))
 
 
 @app.route("/api/gpu")

@@ -565,6 +565,14 @@ body {
           </tr></thead><tbody id="proc-body"></tbody></table>
         </div>
       </div>
+      <div class="card" style="--accent-color:var(--orange)">
+        <div class="card-hdr">Top Disk Writers</div>
+        <div style="overflow-x:auto">
+          <table class="proc-tbl"><thead><tr>
+            <th>PID</th><th>Process</th><th class="r">Write MB/s</th>
+          </tr></thead><tbody id="writers-body"></tbody></table>
+        </div>
+      </div>
     </div>
 
     <!-- ══ NETWORK ══ -->
@@ -588,6 +596,14 @@ body {
     <!-- ══ STORAGE ══ -->
     <div class="panel" id="panel-storage">
       <div id="storage-list"></div>
+      <div class="card" style="--accent-color:var(--purple)">
+        <div class="card-hdr">Drive Health</div>
+        <div style="overflow-x:auto">
+          <table class="proc-tbl"><thead><tr>
+            <th>Disk</th><th class="r">Wear used</th><th class="r">Spare</th><th class="r">Written</th><th class="r">Media errors</th><th>Status</th>
+          </tr></thead><tbody id="health-body"></tbody></table>
+        </div>
+      </div>
     </div>
 
     <!-- ══ MODELS ══ -->
@@ -1076,6 +1092,10 @@ async function refreshTab() {
   }
 
   if (activeTab === 'processes') {
+    const writers = await api('disk-writers');
+    if (writers) $('writers-body').innerHTML = writers.map(w =>
+      `<tr><td>${w.pid}</td><td class="cmd">${esc(w.name)}</td><td class="r">${(w.write_bps / 1e6).toFixed(2)}</td></tr>`
+    ).join('') || '<tr><td colspan="3">No writes since the last check</td></tr>';
     const procs = await api('processes?limit=12');
     if (!procs) return;
     $('proc-body').innerHTML = procs.map(p => {
@@ -1103,6 +1123,15 @@ async function refreshTab() {
   }
 
   if (activeTab === 'storage') {
+    const health = await api('disk-health');
+    if (health) {
+      const cell = (v, unit) => `<td class="r">${v ?? '—'}${v == null ? '' : unit}</td>`;
+      $('health-body').innerHTML = Object.entries(health.disks).map(([name, h]) => {
+        const status = !h.available ? h.reason : h.problems.join('; ') || 'OK';
+        return `<tr><td>${esc(name)}</td>${cell(h.percent_used, '%')}${cell(h.available_spare, '%')}`
+          + `${cell(h.written_tb, ' TB')}${cell(h.media_errors, '')}<td>${esc(status)}</td></tr>`;
+      }).join('');
+    }
     const devs = await api('storage');
     if (devs) {
       $('storage-list').innerHTML = devs.map(d => {

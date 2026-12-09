@@ -35,6 +35,12 @@ def isolate_module_state():
 
 
 @pytest.fixture(autouse=True)
+def isolate_disk_health(monkeypatch):
+    """A fresh empty cache, so no test queries the host's real drives."""
+    monkeypatch.setattr(sys_monitor, "_health_cache", {"time": float("inf"), "disks": {}})
+
+
+@pytest.fixture(autouse=True)
 def isolate_security_state(monkeypatch, tmp_path):
     """Point the baseline/watch-log files at tmp and empty the watcher ring,
     so no test reads or writes real runtime state."""

@@ -118,6 +118,21 @@ Live snapshot — CPU, memory, temperature, uptime, network rates. Polled by the
 
 ### Storage
 
+#### `GET /api/disk-health`
+Wear and health per whole disk, cached for 1 hour. NVMe/SATA use `smartctl` (package `smartmontools`, needs root); eMMC uses sysfs. Fields a drive does not report are `null`; SD cards and many USB bridges report nothing.
+
+```json
+{"disks": {
+  "nvme0n1": {"available": true, "model": "WD Blue SN5000 4TB", "passed": true,
+    "critical_warning": 0, "percent_used": 1, "available_spare": 100, "spare_threshold": 10,
+    "media_errors": 0, "power_on_hours": 686, "written_tb": 24.08, "gb_per_power_on_day": 842,
+    "problems": []},
+  "mmcblk0": {"available": false, "reason": "no wear data (SD cards report none)", "problems": []}
+}}
+```
+
+`gb_per_power_on_day` overstates the calendar rate on drives that do not count low-power time in `power_on_hours`.
+
 #### `GET /api/storage`
 Mounted filesystem usage via `df -BM`. Returns an array.
 
@@ -197,7 +212,7 @@ SQLite-backed metric history. Disabled (`{"enabled": false, "points": []}`) unle
 - `GET /api/history` — lists recorded metric names.
 - `GET /api/history?metric=<name>&range=1h|6h|24h|7d` — series of `[unix_ts, avg_value]`, averaged into at most 500 buckets. Unknown `range` → 400.
 
-Metrics: `cpu_percent`, `cpu_temp_c`, `mem_percent`, `net_rx_bps`, `net_tx_bps` (physical interfaces only), and per-instance `disk_used_percent:<mount>`, `disk_busy_percent|disk_read_bps|disk_write_bps:<disk>`, `gpu_util_percent|gpu_vram_percent|gpu_temp_c|gpu_power_w:<index>`.
+Metrics: `cpu_percent`, `cpu_temp_c`, `mem_percent`, `net_rx_bps`, `net_tx_bps` (physical interfaces only), and per-instance `disk_used_percent:<mount>`, `disk_busy_percent|disk_read_bps|disk_write_bps|disk_written_bytes:<disk>` (the last is cumulative since boot), `gpu_util_percent|gpu_vram_percent|gpu_temp_c|gpu_power_w:<index>`.
 
 ```json
 {"enabled": true, "metric": "cpu_percent", "range": "24h", "points": [[1763136000, 4.2], [1763136180, 6.8]]}
@@ -264,6 +279,15 @@ Query params: `?limit=N` (default 12, max 50).
   }
 ]
 ```
+
+#### `GET /api/disk-writers`
+Up to 10 processes by bytes written to storage since the previous call (`/proc/<pid>/io`). The first call returns `[]`.
+
+```json
+[{"pid": 1234, "name": "postgres", "write_bps": 5242880}]
+```
+
+Limits: a process that starts and exits between two calls is missed, writeback may be charged to kernel threads, and a non-root agent sees only its own processes. For file-level detail run `sudo fatrace -f W` on the node.
 
 #### `DELETE /api/processes/<pid>`
 Send a signal to a process.

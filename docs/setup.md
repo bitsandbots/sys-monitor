@@ -89,6 +89,7 @@ Edit `/etc/systemd/system/sys-monitor.service` to set environment variables befo
 | `SYSMONITOR_ALERT_DISK_PERCENT` | `90` | Filesystem usage that triggers a disk alert |
 | `SYSMONITOR_ALERT_GPU_TEMP` | `83` | GPU temperature (°C) that triggers an alert |
 | `SYSMONITOR_ALERT_VRAM_PERCENT` | `95` | VRAM usage that triggers an alert |
+| `SYSMONITOR_ALERT_DISK_WRITE_GB_DAY` | `100` | GB written to one disk in 24h that triggers an alert (needs history; `0` disables) |
 | `SYSMONITOR_HISTORY_DB` | _(auto)_ | SQLite file for metrics history. Defaults to `$STATE_DIRECTORY/metrics.db` under systemd (`/var/lib/sys-monitor`); history is off when neither is set |
 | `SYSMONITOR_HISTORY_INTERVAL` | `60` | Seconds between history samples (min 5) |
 | `SYSMONITOR_HISTORY_DAYS` | `7` | Retention in days; older samples are pruned hourly |

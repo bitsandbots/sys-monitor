@@ -140,6 +140,9 @@ The node agent can push alerts without a dashboard open or a hub running. Set `S
 |---------|-----------|----------|
 | `cpu_temp` | CPU temperature level is warning/critical/throttling | warning / critical |
 | `disk:<mount>` | Filesystem usage ≥ `SYSMONITOR_ALERT_DISK_PERCENT` | warning |
+| `disk_writes:<disk>` | A disk took ≥ `SYSMONITOR_ALERT_DISK_WRITE_GB_DAY` GB of writes in the last 24h (needs metrics history; `0` disables). The message names the top writers at that moment, across all disks | warning |
+| `disk_failing:<disk>` | SMART failed, NVMe critical warning, spare below the drive's threshold, or eMMC pre-EOL urgent | critical |
+| `disk_wear:<disk>` | ≥ 80% of rated endurance used, any media error, or eMMC pre-EOL warning | warning |
 | `gpu_temp:<n>` | GPU temp ≥ `SYSMONITOR_ALERT_GPU_TEMP` | critical |
 | `vram:<n>` | VRAM ≥ `SYSMONITOR_ALERT_VRAM_PERCENT` | warning |
 | `service:<name>` | A critical system service is down | critical |
