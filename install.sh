@@ -136,6 +136,12 @@ preflight() {
 
   command -v systemctl >/dev/null 2>&1 || die "systemctl not found — systemd required"
 
+  # Optional: drive health needs smartctl. Offline installs carry on without it.
+  if ! command -v smartctl >/dev/null 2>&1; then
+    info "smartctl not found, installing smartmontools (optional)..."
+    apt-get install -y -qq smartmontools || info "Skipped: drive health will show as unavailable"
+  fi
+
   PYVER=$("$PYTHON" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
   PYMAJ=$(echo "$PYVER" | cut -d. -f1)
   PYMIN=$(echo "$PYVER" | cut -d. -f2)

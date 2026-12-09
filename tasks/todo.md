@@ -100,3 +100,53 @@ Scope: PRs #34–#54 on main (bf380e4), untagged since v2.5.1. Minor bump: many 
 - Hub without token: node power routes loopback-only
 - Hub registry moves to /var/lib/sys-monitor-hub/ (0600), runs as `sys-monitor-hub` user
 - Token auth: 10 fails/min/IP -> 429 (node), 5/60s (hub)
+
+---
+
+# SSD health + excessive-wear detection — plan (2026-12-08) — PROPOSED
+
+Goal: answer "is this drive wearing out?" and "what is writing to it?". Linux translation of a
+Windows-oriented recommendation (perfmon/resmon/Sysmon do not apply here).
+
+Code goes in `sys_monitor.py` (no new module, so no packaging changes). No new Python deps.
+
+## P1 Write-rate detection (stdlib, every platform) — DONE on feature/disk-write-alert
+- [x] Record cumulative `disk_written_bytes:<disk>` (diskstats write_sectors * 512) in history.
+      Do not integrate `disk_write_bps`: `get_disk_io()` shares one previous sample with the
+      dashboard, so each recorded rate may cover only a few seconds of the 60 s interval.
+- [x] `get_disk_written_24h()`: sum positive deltas (a drop = reboot/replug, count from zero)
+- [x] Alert rule `disk_writes:<disk>`, `SYSMONITOR_ALERT_DISK_WRITE_GB_DAY` (default 100, 0 = off).
+      Skip zram/loop/dm (existing parser already should; assert it)
+- Needs history enabled; omit the rule otherwise (never read as a recovery)
+
+## P2 Drive health — DONE (SATA/USB and a Pi not yet verified)
+- [x] `get_disk_health()`, cached 1 h:
+  - NVMe/SATA: `smartctl --json -n standby -a /dev/<disk>` if installed. Optional dependency.
+    Exit code is a bitmask, so parse JSON even when non-zero. Disk names from diskstats only.
+  - eMMC: `/sys/block/mmcblk*/device/{life_time,pre_eol_info}` (no tool, no root)
+  - SD cards and many USB bridges expose nothing: report "unavailable", with the reason
+- [x] Fields: percent_used, available_spare, media_errors, critical_warning, lifetime TB
+      written, power_on_hours, lifetime GB/day (written / power-on time)
+- [x] Alerts: critical_warning != 0, spare below drive threshold, SMART failed (critical);
+      percent_used >= 80, media_errors > 0, eMMC pre_eol >= 2 (warning).
+      A failed read keeps an already-firing alert instead of "recovering" it
+- [x] `GET /api/disk-health` + dashboard card in `templates/index.html`
+- [x] `install.sh`: apt install smartmontools, non-fatal on failure/offline
+- Non-root installs cannot run smartctl: show "needs root"; no sudoers rule in this phase
+
+## P3 What is writing — DONE (card is on the Processes tab)
+- [x] `get_top_writers()`: delta of `write_bytes` in `/proc/<pid>/io`, own previous-sample dict
+      keyed by (pid, starttime); show in the same card and name the top 3 in the P1 alert
+      (sampled by the alert loop, so the figures cover its interval)
+- Limits to state in docs: misses processes that exit between samples; journal/writeback may
+  be charged to kernel threads; non-root sees only its own processes
+- File-level attribution is out of scope: document `sudo fatrace -f W` as the manual step
+
+## Each phase
+Own branch + PR; `tests/test_disk_health.py` with HARNESS_ fixtures (smartctl JSON, eMMC,
+counter reset, unreadable pid); update `docs/api.md`, `docs/alerts.md`; verify on this host
+(NVMe + USB SSD) and one Pi.
+
+## Skipped unless asked
+Fleet Hub wear view, remaining-life prediction, long-term wear trend (history keeps 7 days),
+SMART self-tests, auto-remediation.
