@@ -84,7 +84,7 @@ CONFIG = {
     "alert_gpu_temp_c": float(os.getenv("SYSMONITOR_ALERT_GPU_TEMP", "83")),
     "alert_vram_percent": float(os.getenv("SYSMONITOR_ALERT_VRAM_PERCENT", "95")),
     # GB written per disk in 24h (needs metrics history); 0 disables.
-    "alert_disk_write_gb_day": float(os.getenv("SYSMONITOR_ALERT_DISK_WRITE_GB_DAY", "100")),
+    "alert_disk_write_gb_day": float(os.getenv("SYSMONITOR_ALERT_DISK_WRITE_GB_DAY", "500")),
     # Metrics history (SQLite). Enabled when a DB path is set explicitly or
     # systemd provides STATE_DIRECTORY (StateDirectory=sys-monitor).
     "history_db": os.getenv("SYSMONITOR_HISTORY_DB")
