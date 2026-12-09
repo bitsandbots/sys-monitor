@@ -1032,7 +1032,7 @@ def _smart_health(name: str) -> dict:
     """Health fields from ``smartctl --json``; None where the drive has none."""
     # name is a kernel device name from /proc/diskstats, never request data.
     # The exit status is a bitmask, so JSON is parsed whatever it was.
-    out = _run(f"smartctl --json -n standby -a /dev/{name}", timeout=10)
+    out = _run(f"sudo -n smartctl --json -n standby -a /dev/{name}", timeout=10)
     try:
         data = json.loads(out)
     except ValueError:
