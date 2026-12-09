@@ -115,7 +115,7 @@ Code goes in `sys_monitor.py` (no new module, so no packaging changes). No new P
       Do not integrate `disk_write_bps`: `get_disk_io()` shares one previous sample with the
       dashboard, so each recorded rate may cover only a few seconds of the 60 s interval.
 - [x] `get_disk_written_24h()`: sum positive deltas (a drop = reboot/replug, count from zero)
-- [x] Alert rule `disk_writes:<disk>`, `SYSMONITOR_ALERT_DISK_WRITE_GB_DAY` (default 100, 0 = off).
+- [x] Alert rule `disk_writes:<disk>`, `SYSMONITOR_ALERT_DISK_WRITE_GB_DAY` (default 500, 0 = off).
       Skip zram/loop/dm (existing parser already should; assert it)
 - Needs history enabled; omit the rule otherwise (never read as a recovery)
 
