@@ -301,8 +301,8 @@ sudo systemctl restart sys-monitor
 It creates the `sys-monitor` user, installs a systemd drop-in, moves the files the
 agent writes (`services.json`, security allowlist/baseline) into
 `/var/lib/sys-monitor`, and generates `/etc/sudoers.d/sys-monitor` (validated with
-`visudo`) with **one exact line per action and service**. Re-run it after you change
-the monitored services: the dashboard cannot widen sudo.
+`visudo`) with **one exact line per action, service and disk**. Re-run it after you change
+the monitored services or add a disk: the dashboard cannot widen sudo.
 
 Do not hand-write these rules. `systemctl start ssh nginx` only matches that exact
 argument string, `systemctl *` is root, and on systemd hosts a bare `reboot` or

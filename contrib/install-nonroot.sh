@@ -2,7 +2,7 @@
 # Run the SysMonitor node agent as an unprivileged user (opt-in).
 # Run from the repo root as root, after install.sh. Idempotent; backs up anything
 # it replaces to *.bak-<timestamp>. Re-run after you change the monitored services
-# (sudoers lists each service explicitly; the dashboard cannot widen it).
+# or add a disk (sudoers lists each one explicitly; the dashboard cannot widen it).
 #
 #   sudo contrib/install-nonroot.sh
 #   contrib/install-nonroot.sh --print-sudoers [service ...]   # preview, no root needed
@@ -53,7 +53,7 @@ print_sudoers() {
   local user="$1"
   shift
   [[ "$user" =~ $USER_RE ]] || die "invalid user name: $user"
-  local systemctl reboot shutdown killbin smartctl svc act
+  local systemctl reboot shutdown killbin smartctl svc act disk
   systemctl="$(bin systemctl)"
   reboot="$(bin reboot)"
   shutdown="$(bin shutdown)"
@@ -72,9 +72,13 @@ print_sudoers() {
   echo "$user ALL=(root) NOPASSWD: $shutdown -h now"
   echo "$user ALL=(root) NOPASSWD: $killbin -9 *"
   echo "$user ALL=(root) NOPASSWD: $killbin -15 *"
-  # Drive health, read-only. A regex (sudo >= 1.9.10; older sudo never matches it)
-  # because "*" spans spaces and would allow smartctl options that change the drive.
-  echo "$user ALL=(root) NOPASSWD: $smartctl ^--json -n standby -a /dev/((s|h|v|xv)d[a-z]+|nvme[0-9]+n[0-9]+)\$"
+  # Drive health, read-only: one exact line per whole disk present now. No "*"
+  # (it spans spaces, so would allow options that change the drive) and no regex
+  # (sudo-rs, the default sudo on Ubuntu 26.04, rejects it).
+  for disk in $(awk '$3 ~ /^((s|h|v|xv)d[a-z]+|nvme[0-9]+n[0-9]+)$/ {print $3}' \
+    "${SYSMON_DISKSTATS:-/proc/diskstats}"); do
+    echo "$user ALL=(root) NOPASSWD: $smartctl --json -n standby -a /dev/$disk"
+  done
 }
 
 backup() { if [[ -e "$1" ]]; then cp -a "$1" "$1.bak-$STAMP"; fi; }
