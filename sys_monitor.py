@@ -1039,7 +1039,8 @@ def _smart_health(name: str) -> dict:
         return {"available": False, "reason": "smartctl not installed or gave no output"}
     passed = data.get("smart_status", {}).get("passed")
     nvme = data.get("nvme_smart_health_information_log", {})
-    used = data.get("endurance_used", {}).get("current_percent")
+    # smartctl 7.4 reports NVMe wear and spare only inside the NVMe log.
+    used = nvme.get("percentage_used", data.get("endurance_used", {}).get("current_percent"))
     if passed is None and not nvme and used is None:
         messages = data.get("smartctl", {}).get("messages") or [{}]
         return {"available": False, "reason": messages[0].get("string", "no SMART data")}
@@ -1053,8 +1054,10 @@ def _smart_health(name: str) -> dict:
         "passed": passed,
         "critical_warning": nvme.get("critical_warning"),
         "percent_used": used,
-        "available_spare": spare.get("current_percent"),
-        "spare_threshold": spare.get("threshold_percent"),
+        "available_spare": nvme.get("available_spare", spare.get("current_percent")),
+        "spare_threshold": nvme.get(
+            "available_spare_threshold", spare.get("threshold_percent")
+        ),
         "media_errors": nvme.get("media_errors"),
         "power_on_hours": hours,
         "written_tb": None if written is None else round(written / 1e12, 2),

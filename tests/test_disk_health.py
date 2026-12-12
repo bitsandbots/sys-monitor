@@ -195,3 +195,12 @@ def test_disk_health_is_cached_and_served(monkeypatch, node_client):
         body = node_client.get("/api/disk-health").get_json()
     assert body == {"disks": {"nvme0n1": {"available": True, "problems": []}}}
     assert calls == ["nvme0n1"]
+
+
+def test_smartctl_74_nvme_wear_and_spare_come_from_the_nvme_log(monkeypatch):
+    log = {"percentage_used": 85, "available_spare": 5, "available_spare_threshold": 10}
+    out = json.dumps({"nvme_smart_health_information_log": log})
+    monkeypatch.setattr(sys_monitor, "_run", lambda *a, **k: out)
+    h = sys_monitor._smart_health("nvme0n1")
+    assert (h["percent_used"], h["available_spare"], h["spare_threshold"]) == (85, 5, 10)
+    assert all(sys_monitor._disk_health_problems(h))  # both failing and wearing
