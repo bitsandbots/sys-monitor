@@ -6,6 +6,7 @@ is exact-match and never grants a bare `systemctl`.
 """
 
 import configparser
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -96,6 +97,16 @@ def test_sudoers_never_grants_a_command_with_open_arguments():
         parts = c.split(None, 1)
         assert len(parts) == 2, f"bare command grants every argument: {c!r}"
     assert any(c.endswith('/reboot ""') for c in cmds)
+
+
+def test_sudoers_smartctl_rule_allows_only_the_health_query():
+    lines = _sudoers("ssh").stdout.splitlines()
+    (rule,) = [ln for ln in lines if "/smartctl " in ln]
+    args = re.compile(rule.split("/smartctl ", 1)[1])
+    for dev in ("sda", "nvme0n1"):
+        assert args.match(f"--json -n standby -a /dev/{dev}")
+    for bad in ("/dev/sda -s off", "/dev/sda /dev/sdb", "/dev/sda1", "/dev/../sda"):
+        assert not args.match(f"--json -n standby -a {bad}")
 
 
 @pytest.mark.parametrize("bad", ["x; id", "a b", "$(id)", "../x", "a,b", ""])
