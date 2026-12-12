@@ -6,7 +6,6 @@ is exact-match and never grants a bare `systemctl`.
 """
 
 import configparser
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -99,14 +98,14 @@ def test_sudoers_never_grants_a_command_with_open_arguments():
     assert any(c.endswith('/reboot ""') for c in cmds)
 
 
-def test_sudoers_smartctl_rule_allows_only_the_health_query():
+def test_sudoers_smartctl_is_one_exact_line_per_whole_disk(tmp_path, monkeypatch):
+    stats = tmp_path / "HARNESS_diskstats"
+    names = ["sda", "sda1", "nvme0n1", "nvme0n1p1", "mmcblk0", "loop0", "zram0"]
+    stats.write_text("".join(f"   8       0 {n} 0 0 0\n" for n in names))
+    monkeypatch.setenv("SYSMON_DISKSTATS", str(stats))
     lines = _sudoers("ssh").stdout.splitlines()
-    (rule,) = [ln for ln in lines if "/smartctl " in ln]
-    args = re.compile(rule.split("/smartctl ", 1)[1])
-    for dev in ("sda", "nvme0n1"):
-        assert args.match(f"--json -n standby -a /dev/{dev}")
-    for bad in ("/dev/sda -s off", "/dev/sda /dev/sdb", "/dev/sda1", "/dev/../sda"):
-        assert not args.match(f"--json -n standby -a {bad}")
+    args = [ln.split("/smartctl ", 1)[1] for ln in lines if "/smartctl " in ln]
+    assert args == [f"--json -n standby -a /dev/{d}" for d in ("sda", "nvme0n1")]
 
 
 @pytest.mark.parametrize("bad", ["x; id", "a b", "$(id)", "../x", "a,b", ""])
@@ -123,7 +122,10 @@ def test_sudoers_escapes_special_characters():
 
 
 @pytest.mark.skipif(shutil.which("visudo") is None, reason="visudo not installed")
-def test_generated_sudoers_passes_visudo(tmp_path):
+def test_generated_sudoers_passes_visudo(tmp_path, monkeypatch):
+    stats = tmp_path / "HARNESS_diskstats"
+    stats.write_text("   8       0 sda 0 0 0\n 259       0 nvme0n1 0 0 0\n")
+    monkeypatch.setenv("SYSMON_DISKSTATS", str(stats))
     f = tmp_path / "HARNESS_sudoers"
     f.write_text(_sudoers("ssh", "svc:one", "getty@tty1.service").stdout)
     r = subprocess.run(["visudo", "-cf", str(f)], capture_output=True, text=True)

@@ -100,7 +100,7 @@ sudo systemctl restart sys-monitor
 
 It creates the `sys-monitor` user, a systemd drop-in, `/var/lib/sys-monitor` for the files
 the agent writes, and `/etc/sudoers.d/sys-monitor` with one exact line per action and
-service (re-run it after changing the monitored services). Don't hand-write the rules: a
+service, plus one per disk (re-run it after changing the monitored services or adding a disk). Don't hand-write the rules: a
 bare `systemctl` entry is root, and on systemd hosts a bare `reboot`/`shutdown` entry lets
 sudo run any `systemctl` command because they are the same file.
 
