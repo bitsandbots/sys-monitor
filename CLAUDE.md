@@ -10,7 +10,7 @@ Two independently-runnable Flask apps:
 - **Node agent** (`sys_monitor.py`, port 8585) — runs on every monitored host, reads `/proc`/`/sys`, shells out to `systemctl`/`ss`/`vcgencmd`, serves the dashboard.
 - **Fleet Hub** (`hub/sys_monitor_hub.py`, port 8686, optional) — aggregates multiple node agents, polls them in a background thread, proxies dashboard requests to the right node.
 
-There is no test suite in this repo — verify changes by running the app and hitting the relevant endpoint/UI tab (see Running below).
+Tests: `python3 -m pytest -q` from the repo root (node, hub, hiddenscope; CI in `.github/workflows/ci.yml`). For UI changes also run the app and hit the relevant endpoint/tab (see Commands below).
 
 ## Commands
 
@@ -42,7 +42,7 @@ sudo ./update.sh
 python3 hiddenscope_scanner.py live|listeners|scan|watch|report
 ```
 
-No lint/format/test tooling is configured in this repo — match existing style by hand (stdlib-heavy, type-hinted function signatures, Google-style docstrings per the global Python rules).
+No lint/format tooling is configured in this repo — match existing style by hand (stdlib-heavy, type-hinted function signatures, Google-style docstrings per the global Python rules).
 
 ## Architecture
 

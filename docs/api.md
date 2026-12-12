@@ -119,7 +119,7 @@ Live snapshot — CPU, memory, temperature, uptime, network rates. Polled by the
 ### Storage
 
 #### `GET /api/disk-health`
-Wear and health per whole disk, cached for 1 hour. NVMe/SATA use `smartctl` (package `smartmontools`, needs root); eMMC uses sysfs. Fields a drive does not report are `null`; SD cards and many USB bridges report nothing.
+Wear and health per whole disk, cached for 1 hour. NVMe/SATA use `smartctl` (package `smartmontools`; needs root, or the sudo rule that `contrib/install-nonroot.sh` installs, which requires sudo 1.9.10 or newer); eMMC uses sysfs. Fields a drive does not report are `null`; SD cards and many USB bridges report nothing.
 
 ```json
 {"disks": {
